@@ -19,7 +19,6 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
-    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
@@ -75,6 +74,8 @@ dev = [
     "respx>=0.22",
 ]
 all = ["occp[llm-all,postgres,mcp,observability,enforcement,dev]"]
+# Production runtime — used by Dockerfile.api stage `builder` (uv pip install .[prod])
+prod = ["occp[llm,postgres,mcp,observability,enforcement]"]
 
 [project.scripts]
 occp = "cli.main:cli"
@@ -84,6 +85,9 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
     "smoke: production smoke tests — run with --smoke flag only.",
+    "e2e: end-to-end tests requiring live services (skip in default CI).",
+    "eval: evaluation tests with golden fixtures (offline, deterministic).",
+    "slow: tests with >5s runtime.",
 ]
 
 [tool.setuptools.packages.find]

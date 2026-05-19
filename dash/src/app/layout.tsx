@@ -1,8 +1,19 @@
 import type { Metadata } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
+import { cookies } from "next/headers";
 import { Providers } from "./providers";
 import "./globals.css";
+
+/** Supported locales — must stay in sync with LanguageSelector + onboarding-i18n. */
+const SUPPORTED_LOCALES = ["en", "hu", "de", "fr", "es", "it", "pt"] as const;
+type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
+
+function resolveLocale(raw: string | undefined): SupportedLocale {
+  if (raw && (SUPPORTED_LOCALES as readonly string[]).includes(raw))
+    return raw as SupportedLocale;
+  return "en";
+}
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://dash.occp.ai"),
@@ -22,13 +33,17 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // Next.js 15 cookies() is async. Falls back to "en" if cookie absent.
+  const cookieStore = await cookies();
+  const lang = resolveLocale(cookieStore.get("occp_lang")?.value);
+
   return (
-    <html lang="en" className="dark">
+    <html lang={lang} className="dark">
       <body
         className={`${GeistSans.variable} ${GeistMono.variable} min-h-screen antialiased bg-[var(--bg)] text-[var(--text)] font-mono scanlines retro-grid`}
       >

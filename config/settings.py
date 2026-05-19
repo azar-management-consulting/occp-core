@@ -42,9 +42,20 @@ class Settings(BaseSettings):
     encryption_key: str = ""  # base64-encoded 32-byte key; auto-generates if empty
 
     # ── JWT auth ──────────────────────────────────────────────────────
+    # Audit S-01 (THREAT_MODEL.md:83): default switched HS256 → RS256.
+    # HS256 still supported for backward-compat (single-secret deployments).
     jwt_secret: str = ""
-    jwt_algorithm: str = "HS256"
+    jwt_algorithm: str = "RS256"
     jwt_expire_minutes: int = 1440  # 24 hours
+    jwt_private_key_path: str | None = None  # PEM-encoded RSA private key (PROD: docker secret)
+    jwt_public_key_path: str | None = None   # PEM-encoded RSA public key
+    jwt_kid: str = "occp-2026-05"            # Key ID — bump on rotation
+
+    # ── Redis (kill-switch persistence, rate limit, broker) ──────────
+    redis_url: str | None = None
+
+    # ── Brain dispatch HMAC (brain_dispatched signature; 32+ char random) ──
+    dispatch_hmac_secret: str | None = None
 
     # ── Admin bootstrap credentials ───────────────────────────────────
     admin_user: str = "admin"
@@ -126,10 +137,41 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _auto_generate_jwt_secret(self) -> "Settings":
-        """Generate a random JWT secret if none was provided."""
+        """Generate a random JWT secret if none was provided (HS256 fallback)."""
         if not self.jwt_secret:
             object.__setattr__(self, "jwt_secret", secrets.token_urlsafe(48))
         return self
+
+    @model_validator(mode="after")
+    def _require_rsa_keys_in_production(self) -> "Settings":
+        """Production + RS256 must have a private key path configured.
+
+        Dev/test fall back to an in-memory keypair (see
+        ``security.jwt_keys.generate_dev_keypair``); production refuses to
+        boot without explicit, mounted RSA keys.
+        """
+        if (
+            self.is_production
+            and self.jwt_algorithm == "RS256"
+            and not self.jwt_private_key_path
+        ):
+            raise ValueError(
+                "FATAL: OCCP_JWT_ALGORITHM=RS256 in production but "
+                "OCCP_JWT_PRIVATE_KEY_PATH is unset. "
+                "Mount the private key (e.g. /run/secrets/jwt_private.pem) "
+                "or downgrade to HS256 (not recommended)."
+            )
+        return self
+
+    @field_validator("jwt_algorithm", mode="after")
+    @classmethod
+    def _validate_jwt_algorithm(cls, v: str) -> str:
+        """Only HS256 and RS256 are supported."""
+        if v not in {"HS256", "RS256"}:
+            raise ValueError(
+                f"Unsupported jwt_algorithm: {v!r}. Use 'RS256' (preferred) or 'HS256'."
+            )
+        return v
 
     @field_validator("cors_origins", mode="before")
     @classmethod

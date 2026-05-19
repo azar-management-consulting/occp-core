@@ -309,12 +309,30 @@ async def _filesystem_list(params: dict[str, Any]) -> Any:
     return {"path": abs_path, "entries": sorted(os.listdir(abs_path))}
 
 
+def _allow_http_tools() -> bool:
+    """FELT: no central `settings` mixed; consult env. Default deny.
+
+    Set ``OCCP_ALLOW_HTTP_TOOLS=1`` to permit cleartext-http via the
+    generic ``http.get`` / ``http.post`` bridge tools.
+    """
+    return os.getenv("OCCP_ALLOW_HTTP_TOOLS", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 async def _http_get(params: dict[str, Any]) -> Any:
     import httpx
+    from security.ssrf_guard import SSRFBlocked, validate_url
 
     url = params.get("url", "")
-    if not url or not (url.startswith("http://") or url.startswith("https://")):
+    if not url:
         raise ValueError("valid url required")
+    try:
+        validate_url(url, allow_http=_allow_http_tools())
+    except SSRFBlocked as exc:
+        logger.warning(
+            "mcp.audit event=ssrf_blocked tool=http.get url=%s reason=%s",
+            url, exc,
+        )
+        return {"error": "ssrf_blocked", "url": url, "reason": str(exc), "tool": "http.get"}
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.get(url)
     return {
@@ -326,11 +344,20 @@ async def _http_get(params: dict[str, Any]) -> Any:
 
 async def _http_post(params: dict[str, Any]) -> Any:
     import httpx
+    from security.ssrf_guard import SSRFBlocked, validate_url
 
     url = params.get("url", "")
     body = params.get("body", {})
-    if not url or not (url.startswith("http://") or url.startswith("https://")):
+    if not url:
         raise ValueError("valid url required")
+    try:
+        validate_url(url, allow_http=_allow_http_tools())
+    except SSRFBlocked as exc:
+        logger.warning(
+            "mcp.audit event=ssrf_blocked tool=http.post url=%s reason=%s",
+            url, exc,
+        )
+        return {"error": "ssrf_blocked", "url": url, "reason": str(exc), "tool": "http.post"}
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(url, json=body)
     return {
@@ -349,6 +376,7 @@ async def _brain_status(params: dict[str, Any]) -> Any:
 
 
 async def _brain_health(params: dict[str, Any]) -> Any:
+    """Local health probe — bypasses SSRF guard intentionally (loopback target)."""
     import httpx
 
     async with httpx.AsyncClient(timeout=5.0) as client:

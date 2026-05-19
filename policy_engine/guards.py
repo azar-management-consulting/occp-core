@@ -6,9 +6,12 @@ CE includes PII detection, prompt injection detection, and resource limits.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -118,15 +121,18 @@ class PromptInjectionGuard:
     def check(self, payload: dict[str, Any]) -> GuardResult:
         """Scan *payload* for prompt injection indicators.
 
-        Skips metadata/plan/capabilities for brain-dispatched tasks
-        (marked by metadata.brain_dispatched=True) because those fields
-        contain pre-sanitized owner directives that would false-positive.
+        Skips metadata/plan/capabilities for brain-dispatched tasks ONLY
+        when the dispatch flag is cryptographically authenticated via
+        HMAC-SHA256 (see ``security.dispatch_signer``). Unauthenticated
+        ``brain_dispatched: true`` injections no longer bypass the scan.
+
+        Backward-compat: in non-production environments, if the legacy
+        flag is present but the signature is missing, we log a warning
+        and keep the skip behavior so existing dev/test fixtures don't
+        break. In production the guard always scans when signature is
+        absent or invalid.
         """
-        is_brain_dispatched = (
-            isinstance(payload, dict)
-            and isinstance(payload.get("metadata"), dict)
-            and payload["metadata"].get("brain_dispatched") is True
-        )
+        is_brain_dispatched = self._is_authenticated_dispatch(payload)
 
         if is_brain_dispatched:
             # Only scan name + description + agent_type (guard-safe fields)
@@ -152,6 +158,86 @@ class PromptInjectionGuard:
                 matched_patterns=matches,
             )
         return GuardResult(passed=True, guard_name=self.NAME)
+
+    @staticmethod
+    def _is_authenticated_dispatch(payload: Any) -> bool:
+        """Return True iff payload carries a valid HMAC dispatch signature.
+
+        Order of checks:
+          1. payload.metadata must be a dict with brain_dispatched=True.
+          2. If signature/timestamp/agent fields present → verify via
+             ``security.dispatch_signer.verify_dispatch``.
+          3. If signature absent and env is non-production → log warning
+             and grant the legacy skip (backward-compat).
+          4. Otherwise → return False (full scan).
+        """
+        if not isinstance(payload, dict):
+            return False
+        meta = payload.get("metadata")
+        if not isinstance(meta, dict):
+            return False
+        if meta.get("brain_dispatched") is not True:
+            return False
+
+        signature = meta.get("dispatch_signature")
+        timestamp = meta.get("dispatch_timestamp")
+        agent = meta.get("dispatch_agent")
+
+        # Task identity for verification: prefer task id, fall back to
+        # conversation_id / name so signing has stable payloads.
+        task_id = payload.get("id") or payload.get("task_id") or meta.get(
+            "conversation_id"
+        ) or payload.get("name", "")
+
+        has_signature_fields = bool(signature) and isinstance(timestamp, int) and isinstance(agent, str)
+
+        if has_signature_fields:
+            try:
+                from security.dispatch_signer import verify_dispatch
+
+                ok = verify_dispatch(
+                    signature=signature,
+                    task_id=str(task_id),
+                    agent=agent,
+                    timestamp=timestamp,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "guards.PromptInjectionGuard: dispatch verify error: %s", exc
+                )
+                ok = False
+            if ok:
+                return True
+            logger.warning(
+                "guards.PromptInjectionGuard: brain_dispatched signature "
+                "invalid or expired (task_id=%s, agent=%s); running full scan.",
+                task_id, agent,
+            )
+            return False
+
+        # No signature fields present. Decide based on env.
+        try:
+            from config.settings import get_settings
+
+            is_prod = bool(get_settings().is_production)
+        except Exception:  # noqa: BLE001
+            is_prod = False
+
+        if is_prod:
+            logger.warning(
+                "guards.PromptInjectionGuard: brain_dispatched flag present "
+                "WITHOUT signature in production (task_id=%s); refusing to "
+                "skip scan.", task_id,
+            )
+            return False
+
+        logger.warning(
+            "guards.PromptInjectionGuard: brain_dispatched flag present "
+            "without signature (dev mode, task_id=%s); skipping scan as "
+            "legacy fallback. Migrate dispatcher to dispatch_signer.",
+            task_id,
+        )
+        return True
 
 
 class OutputSanitizationGuard:

@@ -12,13 +12,25 @@ from evaluation.kill_switch import (
     KillSwitchTrigger,
     get_kill_switch,
     require_kill_switch_inactive,
+    reset_kill_switch_factory,
 )
 
 
 @pytest.fixture
-def ks():
+def ks(monkeypatch):
+    """Fresh KillSwitch + cleared factory cache so each test is isolated.
+
+    The factory cache (`_global_resolved`) bypasses `_global_switch`
+    monkeypatch, so we point both at the same instance and reset the
+    factory after the test.
+    """
     k = KillSwitch()
-    return k
+    from evaluation import kill_switch as mod
+
+    monkeypatch.setattr(mod, "_global_switch", k)
+    monkeypatch.setattr(mod, "_global_resolved", k)
+    yield k
+    reset_kill_switch_factory()
 
 
 # ── Initial state ────────────────────────────────────────

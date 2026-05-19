@@ -216,6 +216,7 @@ export function HelpBubble({
           type="button"
           onClick={dismiss}
           aria-label={dismissAria}
+          className="outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#8888ff)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-elev,#18181b)]"
           style={{
             width: 24,
             height: 24,
@@ -247,13 +248,14 @@ export function HelpBubble({
         <button
           type="button"
           onClick={dismiss}
+          className="outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#8888ff)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-elev,#18181b)] rounded"
           style={{
             fontSize: "0.8125rem",
             color: VARIANT_BORDER[variant],
             background: "transparent",
             border: "none",
             cursor: "pointer",
-            padding: 0,
+            padding: "2px 4px",
             fontWeight: 600,
           }}
         >
@@ -262,13 +264,14 @@ export function HelpBubble({
         <button
           type="button"
           onClick={dismissAll}
+          className="outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent,#8888ff)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-elev,#18181b)] rounded"
           style={{
             fontSize: "0.6875rem",
             color: "var(--fg-muted, #a1a1aa)",
             background: "transparent",
             border: "none",
             cursor: "pointer",
-            padding: 0,
+            padding: "2px 4px",
             textDecoration: "underline",
           }}
         >

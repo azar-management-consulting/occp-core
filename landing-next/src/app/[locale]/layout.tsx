@@ -39,11 +39,6 @@ function softwareSchema(locale: Locale) {
       priceCurrency: "USD",
       availability: "https://schema.org/InStock",
     },
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue: 4.9,
-      reviewCount: 1,
-    },
   };
 }
 
@@ -120,9 +115,6 @@ export async function generateMetadata({
       locale,
       title: t("ogTitle"),
       description: t("ogDescription"),
-      images: [
-        { url: `${SITE_URL}/og-image.png`, width: 1200, height: 630, alt: "OCCP" },
-      ],
     },
     twitter: {
       card: "summary_large_image",

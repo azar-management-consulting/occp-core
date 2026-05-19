@@ -93,7 +93,12 @@ class TestBasicSchema:
             ("governance", governance),
             ("runtime_inventory", runtime_inventory),
         ]:
-            assert data.get("version") == 1, f"{name}: version must be 1"
+            # tools.yaml bumped to v2 in iter-11 audit (14+21 enumeration).
+            allowed_versions = {1, 2}
+            version = data.get("version")
+            assert version in allowed_versions, (
+                f"{name}: version must be in {sorted(allowed_versions)} (got {version!r})"
+            )
             assert "schema" in data, f"{name}: schema key required"
             assert data["schema"].startswith("occp.architecture."), \
                 f"{name}: schema must start with 'occp.architecture.'"
@@ -155,21 +160,39 @@ class TestAgents:
 
 # ─── tools.yaml ───────────────────────────────────────────────
 
+
+def _flatten_tools(tools_doc):
+    """Return a flat list of tool dicts for both v1 (`tools:`) and
+    v2 (`built_in:` + `external:` adapters) schemas.
+    """
+    if "tools" in tools_doc:
+        # v1 — flat list under "tools"
+        return list(tools_doc["tools"])
+
+    # v2 — built_in is a flat list; external is a dict keyed by adapter
+    flat = list(tools_doc.get("built_in", []))
+    for _adapter, info in tools_doc.get("external", {}).items():
+        for tool_name in info.get("tools", []):
+            flat.append({"namespace": _adapter, "name": tool_name, "external": True})
+    return flat
+
+
 class TestTools:
 
     def test_tools_list_non_empty(self, tools):
-        assert len(tools["tools"]) >= 5
+        flat = _flatten_tools(tools)
+        assert len(flat) >= 5
 
     def test_filesystem_tools_have_workspace_root(self, tools):
-        for t in tools["tools"]:
-            if t["namespace"] == "filesystem":
+        for t in _flatten_tools(tools):
+            if t.get("namespace") == "filesystem":
                 assert "workspace_root" in t
                 assert t["workspace_root"] == "/tmp/occp-workspace"
                 assert t.get("path_escape_protection") is True
 
     def test_http_tools_https_only(self, tools):
-        for t in tools["tools"]:
-            if t["namespace"] == "http":
+        for t in _flatten_tools(tools):
+            if t.get("namespace") == "http" and not t.get("external"):
                 assert t.get("allowed_schemes") == ["https"]
 
 

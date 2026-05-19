@@ -14,10 +14,10 @@
   <img src="https://img.shields.io/badge/python-3.13-blue?logo=python" alt="Python 3.13">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT">
   <img src="https://img.shields.io/badge/docker-compose-blue?logo=docker" alt="Docker Compose">
-  <img src="https://img.shields.io/badge/version-0.10.0-orange" alt="Version 0.10.0">
-  <img src="https://img.shields.io/badge/tests-2874%20passing-brightgreen" alt="Tests: 2874 passing">
+  <img src="https://img.shields.io/badge/version-0.10.1-orange" alt="Version 0.10.1">
+  <img src="https://img.shields.io/badge/tests-3170%20passing-brightgreen" alt="Tests: 3170 passing">
   <img src="https://img.shields.io/badge/L6-96%25%20ready-blueviolet" alt="L6 96% Ready">
-  <img src="https://img.shields.io/badge/MCP%20tools-14-informational" alt="14 MCP Tools">
+  <img src="https://img.shields.io/badge/MCP%20tools-35-informational" alt="14 built-in + 21 external MCP Tools">
   <img src="https://img.shields.io/badge/agents-8%20specialists-informational" alt="8 Specialist Agents">
   <a href="https://occp.ai"><img src="https://img.shields.io/badge/live-occp.ai-success" alt="Live: occp.ai"></a>
 </p>
@@ -39,7 +39,7 @@ Unlike chatbot frameworks, OCCP is a **governance-first runtime** — it control
 - **Verified Autonomy Pipeline (VAP)** — 5-stage immutable execution sequence with skip detection
 - **5 Policy Guards** — PII detection, prompt injection defense, resource limits, output sanitization, human oversight
 - **Kill Switch** — hard-stop with state capture, drill mode, and automatic pipeline refusal
-- **14 MCP Runtime Tools** — WordPress REST API, SSH node execution, filesystem sandbox, HTTP client
+- **14 built-in + 21 external MCP Tools** — WordPress REST API, SSH node execution, filesystem sandbox, SSRF-guarded HTTP client; external adapters: GitHub, Cloudflare, Slack, Supabase, Playwright, WordPress multi-site
 - **8 Specialist Agents** — eng-core, wp-web, infra-ops, design-lab, content-forge, social-growth, intel-research, biz-strategy
 - **Telegram Integration** — bi-directional voice + text, owner DM bypass, real-time milestone reporting
 - **OpenClaw Bridge** — WebSocket connection to 94-method execution gateway
@@ -97,16 +97,16 @@ docker compose up -d
 |--------|-------------|
 | `orchestrator/` | VAP engine, BrainFlow 7-phase conversation, multi-agent DAG workflows |
 | `policy_engine/` | 5 guards, ABAC rules, SHA-256 audit chain, policy-as-code |
-| `api/` | FastAPI — 95 paths, 103 endpoints, JWT + RBAC |
-| `adapters/` | 24 modules — planners (Claude/OpenAI/Ollama), executors (OpenClaw/sandbox), Telegram, Whisper |
-| `security/` | 18 modules — agent allowlist, break-glass, vault, signing, SBOM, provenance |
+| `api/` | FastAPI — 31 routers, 122 endpoints, JWT (RS256 default + HS256 backward-compat) + RBAC (Casbin) |
+| `adapters/` | 33 modules — planners (Claude/OpenAI/Ollama), executors (OpenClaw/sandbox), MCP bridge + 6 external adapters, Telegram, Whisper |
+| `security/` | 21 modules — agent allowlist, break-glass, vault, signing, SBOM, provenance, SSRF guard, JWT keys, dispatch HMAC signer |
 | `observability/` | Prometheus metrics, anomaly detector, behavior digest, readiness markers |
-| `evaluation/` | Feature flags, replay harness, canary engine, kill switch, self-modifier, proposal generator, drift detector |
+| `evaluation/` | Feature flags, replay harness, canary engine, kill switch (Redis-persistent factory), self-modifier, proposal generator, drift detector |
 | `autodev/` | Safe self-improvement — sandbox worktree, verification gate, approval queue, budget tracker |
-| `architecture/` | 8 YAML self-model files (services, agents, tools, dataflows, boundaries, governance) |
-| `dash/` | Next.js 15 + React 19 dashboard |
-| `store/` | SQLAlchemy 2.0 async — 9 tables, 15 store modules |
-| `tests/` | 2874 tests passing |
+| `architecture/` | 8 YAML self-model files (services, agents, tools v2, dataflows, boundaries, governance) |
+| `dash/` | Next.js 15.5 + React 19 dashboard |
+| `store/` | SQLAlchemy 2.0 async — 9 tables, 18 store modules |
+| `tests/` | 3170 tests passing |
 
 ---
 
@@ -115,7 +115,7 @@ docker compose up -d
 | Node | Role | Status |
 |------|------|--------|
 | Hetzner Brain (195.201.238.144) | API + Dashboard + DB + Telegram | Production |
-| Hetzner OpenClaw (95.216.212.174) | 94-method execution gateway | Production |
+| Hetzner OpenClaw (95.216.212.174) | 88-method execution gateway | Production |
 | iMac (Tailscale mesh) | Storage + secondary control | Connected |
 | MacBook Pro (Tailscale mesh) | Secondary dev | Connected |
 | MacBook Air | Claude Code host + primary control | Active |

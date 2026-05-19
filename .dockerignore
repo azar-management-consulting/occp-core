@@ -1,0 +1,15 @@
+.venv
+.git
+node_modules
+.pytest_cache
+.ruff_cache
+tests/__pycache__
+**/__pycache__
+.planning
+docs-next/.next
+dash/.next
+landing-next/.next
+coverage.xml
+htmlcov
+*.pyc
+.DS_Store

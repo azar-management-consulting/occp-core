@@ -12,85 +12,56 @@ No env vars required; all browser ops return stub payloads.
 FELT: once @playwright/mcp is run as a sidecar service we'll swap the
 stubs for ws/http calls into it. Until then extract_text uses httpx +
 optional selectolax (if importable) for a usable best-effort path.
+
+SSRF defense: previously this module embedded its own _BLOCKED_NETWORKS
+constant + _validate_url helper. That logic now lives in
+``security.ssrf_guard`` and is shared with ``adapters/mcp_bridge.py`` so
+the two adapters cannot drift apart.
 """
 
 from __future__ import annotations
 
-import ipaddress
 import logging
-import socket
+import os
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
+
+from security.ssrf_guard import SSRFBlocked, validate_url
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT = 15.0
 _MAX_BODY = 4096
 
-# SSRF defense: block all private / link-local / loopback / cloud metadata ranges.
-_BLOCKED_NETWORKS = [
-    ipaddress.ip_network(n)
-    for n in (
-        "10.0.0.0/8",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
-        "127.0.0.0/8",
-        "169.254.0.0/16",  # link-local + AWS/GCP/Azure IMDS
-        "::1/128",
-        "fc00::/7",
-        "fe80::/10",
-        "100.64.0.0/10",  # CGNAT
-        "0.0.0.0/8",
-    )
-]
-_BLOCKED_HOSTS = {"localhost", "metadata.google.internal", "metadata.goog"}
+# Backward-compat env opt-out — historical name retained.
+_PW_OPT_OUT_ENV = "OCCP_PLAYWRIGHT_ALLOW_PRIVATE"
 
 
-def _is_blocked_ip(ip_str: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return True  # refuse malformed
-    return any(addr in net for net in _BLOCKED_NETWORKS)
+def _playwright_allow_http() -> bool:
+    """Permit http:// scheme only when the legacy Playwright opt-out is set."""
+    val = os.getenv(_PW_OPT_OUT_ENV, "").strip().lower()
+    return val in ("1", "true", "yes", "on")
 
 
-def _validate_url(url: str) -> bool:
-    """Validate url: must be http(s), host must resolve to a public IP."""
-    if not isinstance(url, str):
-        return False
-    if not (url.startswith("http://") or url.startswith("https://")):
-        return False
+def _check_url(url: str) -> dict[str, Any] | None:
+    """Run SSRF validation. Returns an error payload on deny, else None."""
     try:
-        parsed = urlparse(url)
-    except ValueError:
-        return False
-    host = (parsed.hostname or "").lower().strip()
-    if not host or host in _BLOCKED_HOSTS:
-        return False
-    # If host is a literal IP, validate directly.
-    try:
-        ipaddress.ip_address(host)
-        return not _is_blocked_ip(host)
-    except ValueError:
-        pass
-    # Otherwise resolve every A/AAAA and refuse if any is private.
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except socket.gaierror:
-        return False
-    for family, *_rest, sockaddr in infos:
-        ip = sockaddr[0]
-        if _is_blocked_ip(ip):
-            return False
-    return True
+        validate_url(url, allow_http=_playwright_allow_http())
+    except SSRFBlocked as exc:
+        logger.warning(
+            "mcp.audit event=ssrf_blocked tool=playwright url=%s reason=%s",
+            url, exc,
+        )
+        return {"status": "error", "error": "ssrf_blocked", "url": url, "reason": str(exc)}
+    return None
 
 
 async def playwright_goto(params: dict[str, Any]) -> dict[str, Any]:
     url = str(params.get("url", "")).strip()
-    if not _validate_url(url):
-        return {"status": "error", "error": "valid http(s) url required"}
+    err = _check_url(url)
+    if err is not None:
+        return err
     return {
         "status": "stub",
         "action": "goto",
@@ -101,8 +72,9 @@ async def playwright_goto(params: dict[str, Any]) -> dict[str, Any]:
 
 async def playwright_screenshot(params: dict[str, Any]) -> dict[str, Any]:
     url = str(params.get("url", "")).strip()
-    if not _validate_url(url):
-        return {"status": "error", "error": "valid http(s) url required"}
+    err = _check_url(url)
+    if err is not None:
+        return err
     return {
         "status": "stub",
         "action": "screenshot",
@@ -115,8 +87,9 @@ async def playwright_screenshot(params: dict[str, Any]) -> dict[str, Any]:
 async def playwright_extract_text(params: dict[str, Any]) -> dict[str, Any]:
     url = str(params.get("url", "")).strip()
     selector = params.get("selector")
-    if not _validate_url(url):
-        return {"status": "error", "error": "valid http(s) url required"}
+    err = _check_url(url)
+    if err is not None:
+        return err
 
     # follow_redirects=False — each hop could land on a private IP; manual validation only.
     try:

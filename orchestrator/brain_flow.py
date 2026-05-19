@@ -502,6 +502,8 @@ class BrainFlowEngine:
                     f"{tool_context}\n"
                 )
 
+            from security.dispatch_signer import build_dispatch_metadata
+
             task = Task(
                 id=task_id,
                 name=clean_name,
@@ -511,8 +513,8 @@ class BrainFlowEngine:
                 metadata={
                     "conversation_id": conv.conversation_id,
                     "chat_id": int(conv.user_id) if conv.user_id.isdigit() else 0,
-                    "brain_dispatched": True,
                     "full_context": full_context,
+                    **build_dispatch_metadata(task_id=task_id, agent="brain"),
                 },
             )
 

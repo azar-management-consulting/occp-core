@@ -40,7 +40,7 @@ from evaluation.kill_switch import (
     KillSwitchActivation,
     KillSwitchState,
     KillSwitchTrigger,
-    get_kill_switch,
+    get_in_memory_kill_switch,
 )
 
 logger = logging.getLogger(__name__)
@@ -83,6 +83,10 @@ class RedisKillSwitch:
       log + delegate to the in-memory singleton (fail-secure).
     """
 
+    # Marker so callers can statically detect kill-switch-aware objects.
+    # Mirrors the flag set on :class:`KillSwitch` in kill_switch.py.
+    __kill_switch_guarded__: bool = True
+
     def __init__(
         self,
         *,
@@ -94,7 +98,7 @@ class RedisKillSwitch:
         self._halt_key = halt_key
         self._history_key = history_key
         self._lock = threading.RLock()
-        self._memory_fallback: KillSwitch = get_kill_switch()
+        self._memory_fallback: KillSwitch = get_in_memory_kill_switch()
 
         if redis_client is not None:
             self._client = redis_client
@@ -138,6 +142,34 @@ class RedisKillSwitch:
     def backend(self) -> str:
         """Return the currently active backend (``redis`` | ``memory``)."""
         return "redis" if self._available else "memory"
+
+    def health_check(self) -> bool:
+        """Ping Redis and return True iff the connection is alive.
+
+        Side-effect: a successful ping after a previous failure also
+        flips ``_available`` back to True so subsequent calls go back
+        to the persistent backend. A failed ping is logged at WARN and
+        ``_available`` is left at False so the caller knows it is in
+        memory-fallback mode.
+
+        Never raises — designed to be safe to call from a health
+        endpoint or readiness probe.
+        """
+        if self._client is None:
+            return False
+        try:
+            ok = bool(self._client.ping())
+            if ok and not self._available:
+                logger.info("RedisKillSwitch: health_check recovered Redis connection")
+                self._available = True
+            return ok
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "RedisKillSwitch: health_check failed (%s) — backend=memory",
+                exc,
+            )
+            self._available = False
+            return False
 
     def _safe_call(self, op: str, fn: Any, *args: Any, **kwargs: Any) -> Any:
         """Execute *fn* and fall through to memory on any backend failure.

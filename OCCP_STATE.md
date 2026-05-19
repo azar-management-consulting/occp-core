@@ -1,6 +1,6 @@
 # OCCP — Valós állapot-leírás
 
-**Frissítve:** 2026-04-23 · **HEAD:** `a56157b` · **Prod:** `v0.10.1`
+**Frissítve:** 2026-05-19 · **HEAD:** `20fd372` (iter-11 committed) · **Prod:** `v0.10.1`
 
 > Ez a dokumentum az első blokk egy új session számára. Ha beleillesztődsz, elég ezt elolvasnod, utána tovább tudsz dolgozni. Semmi hallucináció, minden állítás mellé `file:line` vagy URL evidence.
 
@@ -20,7 +20,7 @@
 | `evaluation/` | kill switch (Redis-backed) + evals | evaluation/kill_switch.py |
 | `store/` | SQLite (prod) / Postgres (Supabase-ready), audit chain SHA-256 | store/audit_store.py |
 
-**Frontend:** `dash/` (dashboard) · `landing-next/` (marketing) · `docs-next/` (docs, Fumadocs 16) · `cli-create-app/` (CLI) · `templates/hello-agent/` (starter).
+**Frontend:** `dash/` (Next 15.5 dashboard) · `landing-next/` (Next 15.2 marketing, 7 locale, OG-image dinamikus) · `docs-next/` (Fumadocs 14 + Next 15.5) · `cli-create-app/` (CLI) · `templates/hello-agent/` (starter).
 
 ## 3. TECH STACK (locked, 2026)
 
@@ -76,7 +76,7 @@ occp-caddy-1    running  → :3300 reverse proxy
 
 ```
 occp-core/
-├── api/              FastAPI routes (28 router), middleware, auth, rbac
+├── api/              FastAPI routes (31 router · 122 endpoint), middleware, auth, rbac
 ├── adapters/         MCP bridge, planners, executors (30 file)
 ├── orchestrator/     Pipeline, brain_flow, autodev
 ├── policy_engine/    Guards, engine, budget_policy
@@ -127,21 +127,25 @@ occp-core/
 | 8 | 2026-04-22 | Landing components full translation, handoff doc | `566a6eb..c1f73da` |
 | 9 | 2026-04-22 | **PROD SYNC** 34 commit, `/metrics` public, dash v2 flag | `ccce380`, `20dddf2` |
 | 10 | 2026-04-22 | Brain self-host landing+docs+Caddy, Telegram rewire, sec audit 2 CRITICAL+6 HIGH fix | `d09118a..a56157b` (8) |
+| 11 | 2026-05-19 | Mélyaudit + 10 párhuzamos fix: JWT RS256 (+jwt_keys.py), KillSwitch Redis factory, brain_dispatched HMAC signer, SSRF guard unify (mcp_bridge + playwright), Next.js 16.x→15.5 (dash+docs-next), landing-next page composition + opengraph-image.tsx, dash a11y (HelpBubble focus-visible + html lang dynamic + MCP status halted), Dockerfile.api multi-stage + healthcheck unify, doc+architecture drift fix (tools.yaml 7→35, services.yaml, OCCP_STATE/README/MANUAL), QA/CI (4 markers, mypy step, smoke offline, landing vitest 4 tests). 501 test PASS lokálisan. | `20fd372` (42 file, +2432/-265) |
 
 ## 7. MÉRHETŐ ÁLLAPOT
 
 | Metrika | Érték |
 |---|---|
-| Python regression | **3157 PASS + 0 real fail** |
-| Frontend tesztek | **20/20** (dash 11 + landing 4 + cli 3 + hello 2) |
-| Production smoke | **7/7** prod ellen |
-| Build exit 0 | dash / landing / docs mind ✅ |
+| Python regression | **3170 PASS** (iter-11 audit) |
+| Frontend tesztek | dash vitest 25 + playwright 7 + landing 4 + cli 3 + hello 2 |
+| Production smoke | **7/7** prod ellen (offline mód CI cron-ban, live workflow_dispatch-en) |
+| Build exit 0 | dash / landing / docs mind ✅ (Next 15.5 fix iter-11) |
 | npm audit | 0 vulnerability |
-| Security audit | 0 CRITICAL / 0 HIGH open |
+| Security audit | iter-10: 0 CRITICAL/HIGH open · iter-11 fix: JWT RS256 + KillSwitch Redis-persist + brain_dispatched HMAC + SSRF unify |
 | Skills migrálva | 19/19 skills_v2/ |
-| MCP tools | 14 built-in + 6 external adapter (supabase, github, playwright, cloudflare, slack, wordpress) |
+| MCP tools | **14 built-in + 21 external (6 adapter modul: supabase/github/playwright/cloudflare/slack/wordpress)** |
+| API routerek | 31 (audited 2026-05-13) |
+| API endpointok | 122 (prod openapi.json) |
 | Docs MDX | 16 EN + 6 locale (index + quickstart) |
 | i18n locale | 7 (en default, hu/de/fr/es/it/pt) |
+| OpenClaw method | 88 (adapters: 43+4 · OPENCLAW component: 37+4) |
 
 ## 8. MÉG HENRY-RE VÁRÓ KÉZI FELADATOK
 

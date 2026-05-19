@@ -10,9 +10,15 @@ import { Plug, Plus } from "lucide-react";
 import { TaskCreateDialog } from "@/components/task-create-dialog";
 import { StatusPill } from "@/components/status-pill";
 
-const MCP_STATUS_VARIANT: Record<"connected" | "disconnected", "passed" | "pending"> = {
+/**
+ * StatusPill semantics fix (audit 2026-05-13):
+ * "disconnected" servers are NOT pending — they are halted.
+ * "pending" implies an in-flight transition (e.g. handshake), which is
+ * misleading for an MCP server that is currently offline.
+ */
+const MCP_STATUS_VARIANT: Record<"connected" | "disconnected", "passed" | "halted"> = {
   connected: "passed",
-  disconnected: "pending",
+  disconnected: "halted",
 };
 
 import {

@@ -1,32 +1,37 @@
-version: 1
-generated: 2026-04-08
-schema: occp.architecture.tools.v1
+version: 2
+generated: 2026-05-13
+schema: occp.architecture.tools.v2
+notes: |
+  Audited 2026-05-13 (mélyaudit + 10 fix wave).
+  - 14 built-in tools registered unconditionally by `build_default_bridge()`.
+  - 21 external tools across 6 adapter modules, each env-gated.
+  - All tools enforce: kill-switch guard, AgentToolGuard allowlist,
+    InputSanitizer, semaphore (max_concurrent=8 default), per-tool timeout.
+  - All HTTP-issuing tools go through `security.ssrf_guard.validate_url`.
 
-# MCP Runtime Bridge tools — server-side dispatch surface.
-# Every tool has: namespace, name, owner_agent, workspace constraints, permissions.
-
-tools:
+# ── BUILT-IN TOOLS (14) ─────────────────────────────────────────────
+# Registered unconditionally in adapters.mcp_bridge.build_default_bridge.
+built_in:
 
   - id: brain.status
     namespace: brain
     name: status
     purpose: Return platform/version/bridge metadata
     inputs: {}
-    outputs:
-      type: object
-      properties: [platform, version, bridge, timestamp]
+    outputs: { type: object, properties: [platform, version, bridge, timestamp] }
     owner_agent: brain
+    kill_switch_guarded: true
     read_only: true
     safe: true
 
   - id: brain.health
     namespace: brain
     name: health
-    purpose: Forward /api/v1/health payload
+    purpose: Forward /api/v1/health payload (loopback target — SSRF guard bypassed)
     inputs: {}
-    outputs:
-      type: object
+    outputs: { type: object }
     owner_agent: brain
+    kill_switch_guarded: true
     read_only: true
     safe: true
 
@@ -34,81 +39,183 @@ tools:
     namespace: filesystem
     name: read
     purpose: Read a file inside /tmp/occp-workspace
-    inputs:
-      path: string
-    outputs:
-      type: object
-      properties: [path, content]
-    owner_agent: brain
+    inputs: { path: string }
+    outputs: { type: object, properties: [path, content] }
     workspace_root: /tmp/occp-workspace
     path_escape_protection: true
     max_bytes: 1048576
-    safe: true
+    kill_switch_guarded: true
+    allowlist: [brain, eng-core, infra-ops]
 
   - id: filesystem.write
     namespace: filesystem
     name: write
     purpose: Write a file inside /tmp/occp-workspace
-    inputs:
-      path: string
-      content: string
-    outputs:
-      type: object
-      properties: [path, bytes_written]
-    owner_agent: brain
+    inputs: { path: string, content: string }
+    outputs: { type: object, properties: [path, bytes_written] }
     workspace_root: /tmp/occp-workspace
     path_escape_protection: true
     max_bytes: 1048576
-    safe: true
+    kill_switch_guarded: true
+    allowlist: [brain, eng-core]
 
   - id: filesystem.list
     namespace: filesystem
     name: list
     purpose: List files in /tmp/occp-workspace
-    inputs:
-      path: string
-    outputs:
-      type: object
-      properties: [path, entries]
-    owner_agent: brain
+    inputs: { path: string }
+    outputs: { type: object, properties: [path, entries] }
     workspace_root: /tmp/occp-workspace
     path_escape_protection: true
-    safe: true
+    kill_switch_guarded: true
+    allowlist: [brain, eng-core, infra-ops]
 
   - id: http.get
     namespace: http
     name: get
-    purpose: Perform HTTP GET request
+    purpose: Perform HTTPS GET request (SSRF-guarded)
     inputs:
       url: string
-      headers: {type: object, optional: true}
-    outputs:
-      type: object
-      properties: [status, body, headers]
-    owner_agent: brain
+      headers: { type: object, optional: true }
+    outputs: { type: object, properties: [status_code, body, headers] }
     timeout_seconds: 15
     allowed_schemes: [https]
-    safe: true
-    notes: Does NOT expose internal IPs; URL sanitization recommended (future RFC)
+    ssrf_guard: security.ssrf_guard.validate_url
+    kill_switch_guarded: true
+    allowlist: [brain]
 
   - id: http.post
     namespace: http
     name: post
-    purpose: Perform HTTP POST request
+    purpose: Perform HTTPS POST request (SSRF-guarded)
     inputs:
       url: string
-      body: {type: any, optional: true}
-      headers: {type: object, optional: true}
-    outputs:
-      type: object
-      properties: [status, body, headers]
-    owner_agent: brain
+      body: { type: any, optional: true }
+      headers: { type: object, optional: true }
+    outputs: { type: object, properties: [status_code, body] }
     timeout_seconds: 15
     allowed_schemes: [https]
-    safe: true
+    ssrf_guard: security.ssrf_guard.validate_url
+    kill_switch_guarded: true
+    allowlist: [brain]
 
+  - id: wordpress.get_site_info
+    namespace: wordpress
+    name: get_site_info
+    purpose: WP REST root / fetch
+    kill_switch_guarded: true
+    allowlist: [brain, wp-web]
 
-# Tool registration flow
+  - id: wordpress.get_posts
+    namespace: wordpress
+    name: get_posts
+    purpose: List WordPress posts
+    kill_switch_guarded: true
+    allowlist: [brain, wp-web]
+
+  - id: wordpress.get_pages
+    namespace: wordpress
+    name: get_pages
+    purpose: List WordPress pages
+    kill_switch_guarded: true
+    allowlist: [brain, wp-web]
+
+  - id: wordpress.update_post
+    namespace: wordpress
+    name: update_post
+    purpose: Update WP post (requires application password)
+    auth_env: OCCP_WP_APPLICATION_PASSWORD
+    kill_switch_guarded: true
+    allowlist: [brain, wp-web]
+
+  - id: node.list
+    namespace: node
+    name: list
+    purpose: List Tailscale mesh nodes
+    kill_switch_guarded: true
+    allowlist: [brain, infra-ops]
+
+  - id: node.status
+    namespace: node
+    name: status
+    purpose: SSH ping a specific node
+    kill_switch_guarded: true
+    allowlist: [brain, infra-ops]
+
+  - id: node.exec
+    namespace: node
+    name: exec
+    purpose: SSH execute (allowlisted command set)
+    safe_commands: [hostname, uptime, "uname -a", "df -h", "free -h", "docker ps", "docker compose ps", ls, cat, head, tail, curl, "python3 --version", "node --version", "sw_vers"]
+    kill_switch_guarded: true
+    allowlist: [brain, infra-ops]
+
+# ── EXTERNAL ADAPTER TOOLS (21 — 6 adapter modules) ────────────────
+external:
+
+  github:
+    module: adapters.mcp_github
+    env_required: [OCCP_GITHUB_TOKEN]
+    tools:
+      - search_issues
+      - get_pr
+      - list_commits
+
+  cloudflare:
+    module: adapters.mcp_cloudflare
+    env_required: [OCCP_CLOUDFLARE_API_TOKEN]
+    tools:
+      - zones_list
+      - dns_list
+      - analytics_get
+
+  slack:
+    module: adapters.mcp_slack
+    env_required: [OCCP_SLACK_BOT_TOKEN]
+    tools:
+      - post_message
+      - search
+      - list_channels
+
+  supabase:
+    module: adapters.mcp_supabase
+    env_required: [OCCP_SUPABASE_URL, OCCP_SUPABASE_KEY]
+    tools:
+      - query   # read-only SQL guard
+      - list_tables
+      - describe_table
+
+  playwright:
+    module: adapters.mcp_playwright
+    env_required: []  # no env gate; always-on
+    ssrf_guard: security.ssrf_guard.validate_url
+    tools:
+      - goto
+      - screenshot
+      - extract_text
+
+  wordpress:
+    module: adapters.mcp_wordpress
+    env_required: [OCCP_WP_SITES]
+    notes: |
+      6 tools — partially overlaps with the built-in wordpress.* namespace
+      when OCCP_WP_SITES is set. Drift detector flags this duplication.
+    tools:
+      - site_info
+      - posts
+      - pages
+      - update
+      - create
+      - search
+
+# ── Tool count summary ─────────────────────────────────────────────
+summary:
+  built_in_count: 14
+  external_count: 21
+  total_when_all_envs_set: 35
+  registered_at_boot: 14    # only built-ins are always-on
+
+# ── Registration ───────────────────────────────────────────────────
 registration:
   entry_module: adapters.mcp_bridge
   registered_via: adapters.mcp_bridge.build_default_bridge
@@ -116,19 +223,21 @@ registration:
   batch_route: POST /api/v1/mcp-bridge/batch
   listing_route: GET /api/v1/mcp-bridge/tools
 
-
-# Enforcement
+# ── Enforcement ────────────────────────────────────────────────────
 enforcement:
   policy: security.agent_allowlist.AgentToolGuard
-  mode: log + optional-enforce
+  mode: enforce
   enforce_env: OCCP_AGENT_TOOL_GUARD_ENFORCE
   denied_agents_visible_in: /api/v1/mcp-bridge/tools (stats.denied)
-  max_concurrent_dispatches: 10
+  max_concurrent_dispatches: 8
+  ssrf_guard: security.ssrf_guard
+  kill_switch_factory: evaluation.kill_switch.get_kill_switch
 
-
-# Immutable rules
+# ── Immutable rules ────────────────────────────────────────────────
 immutable:
-  - rule: A tool that writes outside workspace_root MUST be denied automatically
-  - rule: HTTP tools MUST use https only
-  - rule: Tool inputs > 1 MB rejected at request body level
-  - rule: New tools MUST be added via this file + have an allowlist entry before registration
+  - rule: HTTP-issuing tools MUST pass through security.ssrf_guard.validate_url
+  - rule: HTTPS-only by default; http:// is opt-in via OCCP_ALLOW_HTTP_TOOLS
+  - rule: Filesystem tools NEVER escape /tmp/occp-workspace
+  - rule: Tool inputs >1 MB rejected at request body level
+  - rule: New tools MUST be added here AND have an allowlist entry before registration
+  - rule: Every tool must be kill-switch guarded (`__kill_switch_guarded__`)

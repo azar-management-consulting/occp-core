@@ -110,12 +110,14 @@ services:
     critical_path: true
 
   # ─── MCP runtime bridge ─────────────────────────────────────
+  # audited 2026-05-13: 14 built-in + 21 external when all env-gates pass
   - id: mcp-bridge
     type: async-tool-dispatcher
     host: hetzner-occp-brain
     container: occp-api-1  # in-process
     adapter: adapters.mcp_bridge.MCPBridge
-    tools_registered: 7
+    tools_registered: 14   # built-ins; +21 external when env-gated
+    tools_total_with_env: 35
     tools:
       - brain.status
       - brain.health
@@ -124,9 +126,37 @@ services:
       - filesystem.list
       - http.get
       - http.post
+      - wordpress.get_site_info
+      - wordpress.get_posts
+      - wordpress.get_pages
+      - wordpress.update_post
+      - node.list
+      - node.status
+      - node.exec
+    external_adapters:
+      - module: adapters.mcp_github
+        tools: 3
+        env: OCCP_GITHUB_TOKEN
+      - module: adapters.mcp_cloudflare
+        tools: 3
+        env: OCCP_CLOUDFLARE_API_TOKEN
+      - module: adapters.mcp_slack
+        tools: 3
+        env: OCCP_SLACK_BOT_TOKEN
+      - module: adapters.mcp_supabase
+        tools: 3
+        env: [OCCP_SUPABASE_URL, OCCP_SUPABASE_KEY]
+      - module: adapters.mcp_playwright
+        tools: 3
+        env: []
+      - module: adapters.mcp_wordpress
+        tools: 6
+        env: OCCP_WP_SITES
+    ssrf_guard: security.ssrf_guard
     enforcement: agent_allowlist
     critical_path: true
     introduced_in: v0.9.0-l4
+    last_audited: 2026-05-13
 
   # ─── Observability (L6 NEW) ─────────────────────────────────
   - id: observability-collector

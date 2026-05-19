@@ -262,13 +262,26 @@ class KillSwitch:
             self._history = self._history[-self._max_history :]
 
 
+# Process-global flag to make KillSwitch kill-switch-aware. Other components
+# (budget policy, agent guards, etc.) check this attribute to know whether a
+# given object participates in the hard-stop protocol.
+KillSwitch.__kill_switch_guarded__ = True  # type: ignore[attr-defined]
+
+
 # ── Singleton accessor ────────────────────────────────────────
 _global_switch: KillSwitch | None = None
+_global_resolved: Any = None  # cached factory result (in-memory OR Redis)
 _init_lock = threading.Lock()
 
 
-def get_kill_switch() -> KillSwitch:
-    """Return the process-global KillSwitch singleton."""
+def get_in_memory_kill_switch() -> KillSwitch:
+    """Return the process-global in-memory KillSwitch singleton.
+
+    This is the original (pre-v0.11) accessor. It always returns the
+    in-memory implementation and never consults Redis.  Use
+    :func:`get_kill_switch` for the configuration-aware factory that
+    picks Redis when ``settings.redis_url`` is set.
+    """
     global _global_switch
     if _global_switch is None:
         with _init_lock:
@@ -276,6 +289,110 @@ def get_kill_switch() -> KillSwitch:
                 _global_switch = KillSwitch()
                 logger.info("kill_switch: initialized (state=inactive)")
     return _global_switch
+
+
+def _resolve_redis_url() -> str | None:
+    """Discover the Redis URL from settings (preferred) or env (fallback).
+
+    Returns ``None`` when neither source provides a non-empty value, in
+    which case the factory must fall back to the in-memory backend.
+
+    Order of precedence:
+        1. ``config.settings.Settings.redis_url`` (Agent A field)
+        2. ``OCCP_REDIS_URL`` environment variable
+
+    Never raises — any import / attribute error degrades to ``None``.
+    """
+    # Try settings first — Agent A owns the field; we are read-only.
+    try:
+        from config.settings import get_settings  # local import keeps cold-start cheap
+        settings = get_settings()
+        url = getattr(settings, "redis_url", None)
+        if isinstance(url, str) and url.strip():
+            return url.strip()
+    except Exception as exc:  # noqa: BLE001 — never fail-open
+        logger.debug("kill_switch factory: settings.redis_url unavailable: %s", exc)
+
+    # Fallback to env var so existing OCCP_REDIS_URL deployments still work.
+    import os as _os
+    env_url = _os.environ.get("OCCP_REDIS_URL", "").strip()
+    return env_url or None
+
+
+def get_kill_switch() -> "KillSwitch | RedisKillSwitch":
+    """Configuration-aware kill switch factory (v0.11+).
+
+    Decision tree:
+        - ``settings.redis_url`` set AND Redis ping succeeds → :class:`RedisKillSwitch`
+        - Otherwise (no URL, missing redis package, or ping failure) →
+          in-memory :class:`KillSwitch` singleton + WARN log explaining why.
+
+    Caches the resolved instance so subsequent calls are O(1). To force a
+    re-resolution (e.g. after settings reload), call
+    :func:`reset_kill_switch_factory`.
+
+    Never raises: a Redis outage transparently degrades to the in-memory
+    singleton — the kill switch must never fail-open.
+    """
+    global _global_resolved
+
+    if _global_resolved is not None:
+        return _global_resolved
+
+    with _init_lock:
+        if _global_resolved is not None:
+            return _global_resolved
+
+        redis_url = _resolve_redis_url()
+
+        if not redis_url:
+            # No Redis configured — return the in-memory singleton.
+            logger.info(
+                "kill_switch factory: redis_url not configured — "
+                "using in-memory KillSwitch (state will NOT persist "
+                "across restarts)"
+            )
+            _global_resolved = get_in_memory_kill_switch()
+            return _global_resolved
+
+        # Try Redis — import here to avoid a hard dependency on the
+        # redis package when no URL is configured.
+        try:
+            from evaluation.kill_switch_redis import RedisKillSwitch
+            candidate = RedisKillSwitch(redis_url=redis_url)
+            if getattr(candidate, "_available", False):
+                logger.info(
+                    "kill_switch factory: connected to Redis at %s — "
+                    "using RedisKillSwitch (persistent)",
+                    redis_url,
+                )
+                _global_resolved = candidate
+                return _global_resolved
+            # Redis configured but unreachable — fail-secure to memory.
+            logger.warning(
+                "kill_switch factory: redis_url=%s configured but Redis "
+                "unreachable — falling back to in-memory KillSwitch "
+                "(state will NOT persist across restarts)",
+                redis_url,
+            )
+        except Exception as exc:  # noqa: BLE001 — fail-secure
+            logger.warning(
+                "kill_switch factory: RedisKillSwitch initialization "
+                "failed (%s) — falling back to in-memory KillSwitch",
+                exc,
+            )
+
+        _global_resolved = get_in_memory_kill_switch()
+        return _global_resolved
+
+
+def reset_kill_switch_factory() -> None:
+    """Test-only: discard the cached factory result so the next
+    :func:`get_kill_switch` call re-resolves the backend.
+    """
+    global _global_resolved
+    with _init_lock:
+        _global_resolved = None
 
 
 class KillSwitchActive(Exception):
@@ -297,13 +414,48 @@ def require_kill_switch_inactive() -> None:
     """Entry-point guard: raise KillSwitchActive if switch is flipped.
 
     Fast-path: check without lock for common case. Only blocks on ACTIVE,
-    not DRILL (drill logs but does not block).
+    not DRILL (drill logs but does not block). Uses the factory so the
+    Redis backend is consulted when configured.
     """
     ks = get_kill_switch()
     if ks.is_active():
-        current = ks.current_activation
+        # Both KillSwitch and RedisKillSwitch expose `current_activation`
+        # OR `status()['current']` — read defensively.
+        current = getattr(ks, "current_activation", None)
+        trigger = KillSwitchTrigger.MANUAL
+        reason = "unknown"
+        activation: KillSwitchActivation | None = None
+        if current is not None:
+            activation = current
+            trigger = current.trigger
+            reason = current.reason
+        else:
+            try:
+                status = ks.status()
+                cur = status.get("current") if isinstance(status, dict) else None
+                if isinstance(cur, dict):
+                    reason = cur.get("reason") or reason
+                    try:
+                        trigger = KillSwitchTrigger(cur.get("trigger", "manual"))
+                    except ValueError:
+                        trigger = KillSwitchTrigger.MANUAL
+            except Exception:  # noqa: BLE001
+                pass
         raise KillSwitchActive(
-            reason=current.reason if current else "unknown",
-            trigger=current.trigger if current else KillSwitchTrigger.MANUAL,
-            activation=current,
+            reason=reason,
+            trigger=trigger,
+            activation=activation,
         )
+
+
+__all__ = [
+    "KillSwitch",
+    "KillSwitchActivation",
+    "KillSwitchActive",
+    "KillSwitchState",
+    "KillSwitchTrigger",
+    "get_kill_switch",
+    "get_in_memory_kill_switch",
+    "reset_kill_switch_factory",
+    "require_kill_switch_inactive",
+]

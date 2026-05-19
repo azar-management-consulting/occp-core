@@ -76,6 +76,7 @@
 
 /* ── CSS Variables ───────────────────────────────────────────── */
 :root {
+  /* ── v1 legacy hex tokens (backward-compat: var(--primary) etc. still works) ── */
   --bg: #08081e;
   --surface: #12123a;
   --surface-bright: #1a1a52;
@@ -89,6 +90,17 @@
   --warning: #edf171;
   --danger: #d27d6f;
   --purple: #b75de5;
+
+  /* ── v2 OKLCH token mapping (perceptually uniform, wider gamut)
+     Equivalent: --color-primary → --primary hex fallback always present.
+     Use var(--color-primary, var(--primary)) for forward-compat accessors.  ── */
+  --color-primary:  oklch(0.72 0.18 280);   /* ≈ #8888ff */
+  --color-accent:   oklch(0.82 0.12 185);   /* ≈ #6ce5d8 */
+  --color-ring:     oklch(0.72 0.18 280);   /* focus ring = primary */
+  --color-success:  oklch(0.72 0.18 145);   /* ≈ #75ce64 */
+  --color-warning:  oklch(0.88 0.17 95);    /* ≈ #edf171 */
+  --color-danger:   oklch(0.65 0.14 27);    /* ≈ #d27d6f */
+  --color-purple:   oklch(0.65 0.22 305);   /* ≈ #b75de5 */
 
   /* ── dash-v2 design tokens (WCAG 2.2 AA audited) ──────────── */
   /* --fg-muted: muted text. #a1a1aa on #18181b = 5.56:1 (PASS 4.5:1) */
@@ -125,6 +137,19 @@ body {
   font-family: var(--font-mono), "Courier New", monospace;
   font-size: 14px;
   line-height: 1.6;
+}
+
+/* ── v2 CRT suppression ──────────────────────────────────────── */
+/* Elements/wrappers with data-v2-page cancel the global scanline + retro-grid
+   pseudo-element so CRT effects never bleed into modern v2 UI. */
+[data-v2-page] {
+  background: var(--bg-elev, #18181b);
+  position: relative;
+  isolation: isolate;
+}
+/* Eliminate the scanlines ::before pseudo if it propagates into this subtree */
+[data-v2-page]::before {
+  content: none;
 }
 
 /* CRT Scanlines */
